@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0d" />
+    <meta name="description" content="Apply to join Red Triangle Solutions as an operator." />
+    <title>RTS · Operator application</title>
+    <link rel="icon" href="assets/favicon.svg" />
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      .apply { min-height: 100dvh; padding: 34px 16px 80px; }
+      .apply-wrap { width: min(720px, 100%); margin: 0 auto; }
+      .apply-brand { display: flex; align-items: center; gap: 11px; font-family: "Space Grotesk", sans-serif; font-size: 22px; font-weight: 700; letter-spacing: -0.6px; }
+      .apply-brand .brand-mark { font-size: 38px; }
+      .apply h1 { margin: 22px 0 6px; }
+      .apply-step { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 18px; }
+      .apply-progress { margin-top: 8px; }
+      .apply-card { margin-top: 18px; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: clamp(18px, 4vw, 28px); display: grid; gap: 18px; }
+      .apply-card .form-grid { gap: 16px; }
+      .apply-card .field { display: grid; gap: 8px; font-size: 14px; color: #d9d6df; align-content: start; }
+      .apply-card .field input, .apply-card .field select, .apply-card .field textarea { width: 100%; }
+      .apply-card .hint { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+      .apply-card .hint a, .apply-intro a { color: #ff7c7e; text-decoration: underline; }
+      .apply-card textarea { min-height: 110px; resize: vertical; }
+      .apply-card input[type="file"] { padding: 9px; font-size: 13px; }
+      .choice { display: flex; gap: 11px; align-items: flex-start; padding: 13px 14px; border: 1px solid #303038; background: #19191e; border-radius: 7px; cursor: pointer; font-size: 14px; line-height: 1.45; color: var(--text); }
+      .choice:has(input:checked) { border-color: var(--red); background: var(--redsoft); }
+      .choice input { margin-top: 3px; accent-color: var(--red); }
+      .choice small { display: block; margin-top: 2px; }
+      .q { display: grid; gap: 8px; }
+      .q > strong { font-size: 14px; line-height: 1.5; font-weight: 600; }
+      .apply-nav { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      .apply-intro { display: grid; gap: 12px; }
+      .apply-intro p, .apply-intro li { color: #cfccd6; font-size: 15px; line-height: 1.65; }
+      .apply-intro ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+      .apply-error { color: #ff898d; font-size: 13px; }
+      .apply .banner { margin: 18px 0 0; }
+      .hp { position: absolute; left: -9999px; width: 1px; height: 1px; }
+      @media (max-width: 700px) { .apply-card .form-grid { grid-template-columns: 1fr; } .apply-card .field.full { grid-column: auto; } }
+    </style>
+  </head>
+  <body>
+    <main class="apply">
+      <div class="apply-wrap">
+        <div class="apply-brand"><span class="brand-mark">△</span><span>RTS<span class="brand-sub">RED TRIANGLE SOLUTIONS</span></span></div>
+        <h1>Operator application</h1>
+        <p>Join our team.</p>
+        <div id="apply-root" aria-live="polite"></div>
+      </div>
+    </main>
+    <script src="apply.js" type="module"></script>
+  </body>
+</html>

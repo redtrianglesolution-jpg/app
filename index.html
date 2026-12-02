@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#181818" />
+    <meta
+      name="description"
+      content="RTS Inhouse — private chatting agency operations and client CRM prototype."
+    />
+    <title>RTS Inhouse · Overview</title>
+    <link rel="icon" href="assets/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="fx.css" />
+  </head>
+  <body>
+    <div class="app">
+      <button class="scrim" aria-label="Close navigation"></button>
+      <aside class="sidebar">
+        <a class="brand" href="#overview"
+          ><span class="brand-mark">△</span
+          ><span>RTS<span class="brand-sub">INHOUSE</span></span></a
+        >
+        <nav aria-label="Workspace navigation" id="navigation"></nav>
+        <div class="sidebar-bottom">
+          <a
+            class="notion-link"
+            href="https://app.notion.com/p/19e90119d68183cf86910133c239a57e"
+            target="_blank"
+            rel="noreferrer"
+            ><span class="notion-icon">N</span>RTS Notion <span>↗</span></a
+          >
+        </div>
+      </aside>
+      <div class="main-shell">
+        <header class="topbar">
+          <button class="icon-btn menu" aria-label="Open navigation">☰</button>
+          <div class="breadcrumb">
+            <span id="crumb-root">Workspace</span> <span>/</span> <strong id="crumb">Overview</strong>
+          </div>
+          <div class="top-actions">
+            <button class="search-open secondary">
+              ⌕ <span>Search workspace</span><kbd>⌘ K</kbd></button
+            ><span class="demo-tag">DEMO DATA</span
+            ><button class="avatar small" type="button" aria-label="Your account settings">RT</button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1"></main>
+        <footer>
+          <span><span class="footer-mark">△</span> RED TRIANGLE SOLUTIONS</span
+          ><span>Demo · saved in this browser</span
+          ><button id="export" class="text-btn">Export workspace</button>
+        </footer>
+      </div>
+    </div>
+    <dialog id="modal"><div id="modal-content"></div></dialog>
+    <div class="toast" role="status" aria-live="polite"></div>
+    <script src="app.js" type="module"></script>
+    <script src="fx.js" type="module"></script>
+  </body>
+</html>
