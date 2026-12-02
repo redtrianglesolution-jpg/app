@@ -5,6 +5,7 @@
 // Phases: checking → signin | bootstrap (no account yet) | setup (a setup
 // link) | error → in. Without a backend address (prototype) the phase is
 // "demo": no sign-in, everything visible, records in this browser.
+import { PUBLIC_APP_URL } from "./config.js";
 import { ROLES, roleLabel, canSee, assignableRoles, canManage, checkPassword, checkUsername, checkName, parseSetupCode, PASSWORD_MIN, USERNAME_RULE, PAGES } from "./access-core.js";
 
 const PAGE_NAMES = {
@@ -31,7 +32,9 @@ export function createAccount(ctx) {
   const role = () => (phase === "demo" ? "owner" : me?.role || "");
   const isAdmin = () => role() === "owner" || role() === "admin";
   const gated = () => phase !== "in" && phase !== "demo";
-  const setupLink = (code) => `${location.origin}${location.pathname}#setup=${encodeURIComponent(code)}`;
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === "file:";
+  const setupBase = () => (local && PUBLIC_APP_URL ? PUBLIC_APP_URL : `${location.origin}${location.pathname}`);
+  const setupLink = (code) => `${setupBase()}#setup=${encodeURIComponent(code)}`;
 
   async function start() {
     if (!sync.hasBackend()) { phase = "demo"; ctx.onSignedIn(); render(); return; }
