@@ -11,6 +11,7 @@ import { rankClients, daysSince } from "./clients-core.js";
 import { createRecruiting } from "./recruiting-view.js";
 import { createJobs } from "./jobs-view.js";
 import { createSync } from "./sync.js";
+import { createDataSync } from "./data-sync.js";
 import { createAlerts } from "./alerts-view.js";
 import { createDocs } from "./docs-view.js";
 import { createAccount } from "./account-view.js";
@@ -304,12 +305,18 @@ const $ = (s) => document.querySelector(s),
     );
 // Set once the Google Sheet connection exists (below the views).
 let sync;
+// Set once the RTS data server connection exists (below the views).
+let dataSync;
+function persistLocal() {
+  // While connected, applicant records live in the Google Sheet, not here.
+  const local = sync?.isLive() ? { ...state, applicants: [] } : state;
+  localStorage.setItem(KEY, JSON.stringify(local));
+}
 function save(message) {
   try {
-    // While connected, applicant records live in the Google Sheet, not here.
-    const local = sync?.isLive() ? { ...state, applicants: [] } : state;
-    localStorage.setItem(KEY, JSON.stringify(local));
+    persistLocal();
     sync?.schedule();
+    dataSync?.schedule();
     if (message) toast(message);
   } catch {
     toast("Storage unavailable. Export your changes before leaving.");
@@ -845,12 +852,32 @@ function settings() {
 }
 // Records that live only in this browser (clients, finance, team, documents).
 function localDataPanel() {
+  if (dataSync?.enabled()) {
+    const st = dataSync.status();
+    const up = dataSync.uploadable();
+    const note =
+      st === "live"
+        ? '<span class="positive">Saved online.</span> Clients, finance, team, calendar and documents are on the RTS data server; everyone signed in sees the same records, as far as their role allows.'
+        : st === "error"
+          ? `<span class="red-text">Not connected to the RTS data server: ${e(dataSync.error())}</span> Changes are kept in this browser and sent once it's back.`
+          : "Connecting to the RTS data server…";
+    const upload = up.length
+      ? `<p>This browser still has records from before the workspace went online (${up.map((k) => e(sectionLabel(k))).join(", ")}). The server has none yet for these.</p><div>${button("Move them online", "upload-local", "primary")}</div>`
+      : "";
+    return panel(
+      "Your data",
+      "",
+      `<div class="panel-body stack"><p>${note}</p>${upload}<div>${button("Export records", "export")}</div></div>`,
+    );
+  }
   return panel(
     "Data in this browser",
     "",
     `<div class="panel-body stack"><p>Clients, finance, team and documents are saved in this browser only, not in the backend. Use fictional records only.</p><div>${button("Export records", "export")} ${button("Reset demo data", "reset", "subtle")}</div></div>`,
   );
 }
+const SECTION_LABELS = { clients: "clients", tasks: "calendar tasks", shifts: "coverage plans", team: "team", shadowSessions: "shadow sessions", activity: "activity", ledger: "ledger", cashTransactions: "money in and out", recurringExpenses: "recurring bills", scenario: "finance scenario", docs: "documents" };
+const sectionLabel = (k) => SECTION_LABELS[k] || k;
 const memberRoles = [
   "Operator",
   "Team lead",
@@ -1232,6 +1259,29 @@ const alerts = createAlerts({
   api: (action, extra) => sync.api(action, extra),
 });
 const docs = createDocs(uiKit);
+dataSync = createDataSync({
+  getState: () => state,
+  render,
+  toast,
+  persist: () => { try { persistLocal(); } catch { /* storage blocked */ } },
+  onSignedOut: (msg) => account.signedOut(msg),
+  // The first time this browser goes online, its records are copied aside
+  // until they're moved up (or found to be demo records).
+  backup: () => {
+    try {
+      const kept = localStorage.getItem(`${KEY}:before-online`);
+      if (kept) return JSON.parse(kept);
+      const cur = localStorage.getItem(KEY);
+      if (cur) localStorage.setItem(`${KEY}:before-online`, cur);
+      return cur ? JSON.parse(cur) : null;
+    } catch {
+      return null;
+    }
+  },
+  clearBackup: () => { try { localStorage.removeItem(`${KEY}:before-online`); } catch { /* storage blocked */ } },
+  // A fresh browser holds demo records: those are never offered for upload.
+  demoValue: (k) => ({ ...seed(), ...seedStaffing() })[k],
+});
 sync = createSync({
   getState: () => state,
   render,
@@ -1254,6 +1304,12 @@ const account = createAccount({
   onSignedIn: () => {
     recruiting.ensure();
     sync.start();
+    dataSync.start();
+  },
+  // Signed out: synced records leave this browser.
+  onForget: () => {
+    dataSync.forget();
+    try { persistLocal(); } catch { /* storage blocked */ }
   },
 });
 const views = {
@@ -1319,8 +1375,13 @@ function render() {
   document.title = `${account.workspaceName()} · ${$("#crumb").textContent}`;
   $("#main").innerHTML = views[route]();
   const isLive = Boolean(sync?.isLive());
-  $(".demo-tag").textContent = isLive ? "LIVE · GOOGLE SHEET" : "DEMO DATA";
-  $("footer > span:nth-child(2)").textContent = isLive ? "Live · applications and posts in the RTS Recruiting Google Sheet" : "Demo · saved in this browser";
+  const online = Boolean(dataSync?.isLive());
+  $(".demo-tag").textContent = online ? "LIVE · SAVED ONLINE" : isLive ? "LIVE · GOOGLE SHEET" : "DEMO DATA";
+  $("footer > span:nth-child(2)").textContent = online
+    ? "Live · records on the RTS data server, applications in the Google Sheet"
+    : isLive
+      ? "Live · applications and posts in the RTS Recruiting Google Sheet"
+      : "Demo · saved in this browser";
   document.body.classList.remove("nav-open");
 }
 function modal(title, body, foot = "") {
@@ -1535,7 +1596,15 @@ document.addEventListener("click", (ev) => {
       button("Cancel", "close", "secondary") +
         button("Reset demo records", "confirm-reset", "primary"),
     );
+  if (a === "upload-local") {
+    b.disabled = true;
+    dataSync.uploadLocal().then(
+      (list) => toast(list.length ? `Moved online: ${list.map(sectionLabel).join(", ")}` : "Nothing to move."),
+      (err) => toast(err.message),
+    );
+  }
   if (a === "confirm-reset") {
+    if (dataSync?.enabled()) { $("#modal").close(); toast("Records are online now; reset isn't available."); return; }
     state = seed();
     save("Demo records restored");
     $("#modal").close();

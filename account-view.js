@@ -70,6 +70,7 @@ export function createAccount(ctx) {
   // Called by sync when the backend says the session is gone, and on sign-out.
   function signedOut(msg) {
     sync.forget();
+    ctx.onForget?.();
     me = null; users = null; tab = "account";
     if ($("#modal").open) $("#modal").close();
     if (phase === "demo") return;
