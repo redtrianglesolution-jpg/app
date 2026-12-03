@@ -21,6 +21,7 @@ export const SECTIONS = {
   recurringExpenses: { read: ["finance"], write: ["finance"], empty: [] },
   scenario: { read: ["finance"], write: ["finance"], empty: { sales: "", rate: "", labour: "", delivery: "" } },
   docs: { read: ["documents"], write: ["documents"], empty: {} },
+  financeKit: { read: ["finance"], write: ["finance"], empty: { groups: [], templates: [], billingEmail: "" } },
 };
 export const SECTION_KEYS = Object.keys(SECTIONS);
 

@@ -15,7 +15,8 @@ import { createDataSync } from "./data-sync.js";
 import { createAlerts } from "./alerts-view.js";
 import { createDocs } from "./docs-view.js";
 import { createAccount } from "./account-view.js";
-import { homePage } from "./access-core.js";
+import { homePage, roleLabel } from "./access-core.js";
+import { clientMargin, dueNext, emptyKit, expensesCsv, groupTemplates, monthlySpend, move, needsReview } from "./finance-kit.js";
 const KEY = "rts-inhouse-prototype-v1";
 const icons = {
   overview:
@@ -42,6 +43,9 @@ const icons = {
     '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zm13-3a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/>',
   documents:
     '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14a6.5 6.5 0 0 1 3 6"/>',
+  "shadow-management": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  "shadow-training": '<path d="m2 9 10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5"/>',
 };
 const icon = (n) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icons[n] || icons.overview}</svg>`;
@@ -713,84 +717,152 @@ const displayDate = (date) =>
     timeZone: "UTC",
   }).format(new Date(date + "T00:00:00Z"));
 
+let scheduleTab = "due"; // due | spend | review
+const closedGroups = new Set(); // quick-log groups this person folded
+let expenseDraft = null; // the inline Log expense form, kept across re-renders
+const clientName = (id) => state.clients.find((c) => c.id === id)?.name || "Removed client";
 function expenses() {
   const today = todayInBangkok();
   const month = today.slice(0, 7);
-  const paid = state.cashTransactions.filter(
-    (entry) => entry.direction === "out",
-  );
+  const kit = (state.financeKit ??= emptyKit());
+  const paid = state.cashTransactions.filter((entry) => entry.direction === "out");
   const thisMonth = paid.filter((entry) => entry.date.startsWith(month));
-  const scheduled = [...state.recurringExpenses].sort((a, b) =>
-    a.nextDue.localeCompare(b.nextDue),
-  );
-  const outstanding = scheduled.filter(
-    (bill) => !bill.paused && bill.nextDue < today,
-  );
+  const scheduled = [...state.recurringExpenses].sort((a, b) => a.nextDue.localeCompare(b.nextDue));
+  const due = dueNext(scheduled, today, 30);
+  const overdue = due.filter((b) => b.status === "Overdue");
+  const review = needsReview(paid, isExpenseCategory);
   const history = paid
-    .filter(
-      (entry) =>
-        expenseFilter === "all" ||
-        (entry.category || "uncategorized") === expenseFilter,
-    )
+    .filter((entry) => expenseFilter === "all" || (entry.category || "uncategorized") === expenseFilter)
     .sort((a, b) => b.date.localeCompare(a.date));
+  const draft = expenseDraft || { date: today, category: isExpenseCategory(expenseFilter) ? expenseFilter : "software", clientId: "" };
+
+  const tabs = [["due", "Due next"], ["spend", "Monthly spend"], ["review", `Needs review (${review.length})`]]
+    .map(([id, label]) => `<button type="button" class="seg ${scheduleTab === id ? "on" : ""}" data-action="schedule-tab" data-id="${id}" aria-pressed="${scheduleTab === id}">${label}</button>`)
+    .join("");
+  let tabBody;
+  if (scheduleTab === "spend") {
+    const months = monthlySpend(paid, today, 6);
+    const top = Math.max(1, ...months.map((m) => m.totalCents));
+    tabBody = `<div class="spend-months">${months
+      .map((m) => `<div class="spend-row"><span class="spend-month">${e(new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(m.month + "-01T00:00:00Z")))}</span><i class="spend-bar"><b style="--w:${((m.totalCents / top) * 100).toFixed(1)}%"></b></i><strong>${money(m.totalCents / 100)}</strong><small>${m.categories.slice(0, 2).map((c) => e(expenseLabel(c.category))).join(" · ") || "No expenses"}</small></div>`)
+      .join("")}</div>`;
+  } else if (scheduleTab === "review") {
+    tabBody = review.length
+      ? `<div class="kit-list">${review
+          .slice(0, 50)
+          .map(({ entry, missing }) => `<div class="kit-row"><div><strong>${e(entry.description)}</strong><small>${displayDate(entry.date)} · ${money(entry.amountCents / 100)} · missing ${missing.join(" and ")}</small></div><div class="expense-row-actions">${recordButton("Fix", "edit-cash", entry.id)}${button("Looks fine", "expense-reviewed", "subtle", `data-id="${e(entry.id)}"`)}</div></div>`)
+          .join("")}</div>${review.length > 50 ? `<p class="muted kit-more">Showing 50 of ${review.length}.</p>` : ""}`
+      : `<p class="kit-empty">Every expense has a category and a vendor.</p>`;
+  } else {
+    tabBody = due.length
+      ? `<div class="kit-list">${due
+          .map((b) => `<div class="kit-row"><div><strong>${e(b.description)}</strong><small>${displayDate(b.nextDue)} · ${expenseLabel(b.category)}</small></div><div class="kit-amount">${money(b.amountCents / 100)}</div>${pill(b.status, b.status === "Overdue" ? "red" : b.status === "Due today" ? "amber" : "")}<div class="expense-row-actions">${recordButton("Record payment", "pay-bill", b.id)}</div></div>`)
+          .join("")}</div>`
+      : `<p class="kit-empty">No outstanding payments in the next 30 days.</p>`;
+  }
+  const manage = scheduled.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Bill</th><th>Category</th><th>Next due</th><th>Monthly amount</th><th>Status</th><th></th></tr></thead><tbody>${scheduled
+        .map((bill) => {
+          const status = bill.paused ? "Paused" : bill.nextDue < today ? "Overdue" : bill.nextDue === today ? "Due today" : "Upcoming";
+          return `<tr><td><strong>${e(bill.description)}</strong></td><td>${expenseLabel(bill.category)}</td><td>${displayDate(bill.nextDue)}</td><td>${money(bill.amountCents / 100)}</td><td>${pill(status, status === "Overdue" ? "red" : status === "Due today" ? "amber" : "")}</td><td>${recordButton("Edit", "edit-bill", bill.id)}</td></tr>`;
+        })
+        .join("")}</tbody></table></div>`
+    : `<p class="kit-empty">No monthly bills yet. Use “Schedule payment” for rent, software and other fixed costs.</p>`;
+  const schedule = panel(
+    "Payment schedule",
+    "Dates in Bangkok time",
+    `<div class="panel-body kit-body"><div class="seg-row" role="group" aria-label="Payment schedule view">${tabs}</div>${tabBody}
+      <details class="kit-details"><summary>Manage schedules (${scheduled.length})</summary>${manage}</details>
+      <details class="kit-details"><summary>Billing email${kit.billingEmail ? ` · ${e(kit.billingEmail)}` : ""}</summary>
+        <form id="billing-email-form" class="kit-inline"><label class="field">Where bills and receipts are sent<input name="email" type="email" maxlength="160" value="${e(kit.billingEmail || "")}" placeholder="billing@…" autocomplete="email"></label><button class="secondary" type="submit">Save</button></form>
+      </details></div>`,
+    button("＋ Schedule payment", "edit-bill", "primary"),
+  );
+
+  const groups = groupTemplates(kit);
+  const quick = panel(
+    "Quick log",
+    "Choose a template to fill your expense.",
+    `<div class="panel-body kit-body">${
+      groups.length
+        ? groups
+            .map(
+              (g) => `<details class="kit-group" ${closedGroups.has(g.id) ? "" : "open"} data-group="${e(g.id)}"><summary><span>${e(g.name)}</span><span class="kit-count">${g.templates.length}</span></summary>${
+                g.templates.length
+                  ? g.templates
+                      .map((t) => `<div class="kit-row kit-template"><div><strong>${e(t.description)}</strong>${t.vendor || t.clientId ? `<small>${[t.vendor, t.clientId ? clientName(t.clientId) : ""].filter(Boolean).map(e).join(" · ")}</small>` : ""}</div><div class="kit-amount">${t.amountCents ? money(t.amountCents / 100) : "—"}</div>${button("Use", "use-template", "text-btn", `data-id="${e(t.id)}"`)}</div>`)
+                      .join("")
+                  : `<p class="kit-empty">No templates in this group yet.</p>`
+              }</details>`,
+            )
+            .join("")
+        : `<p class="kit-empty">Save the payments you log often (chatter pay, software, ads) as templates, then log them in one tap.</p>`
+    }</div>`,
+    `<div class="head-actions">${kit.templates.length || kit.groups.length ? button("Organize", "organize-templates", "secondary") : ""}${button("＋ Add template", "edit-template", "secondary")}</div>`,
+  );
+
+  const clientOptions = [["", "Agency-wide"], ...state.clients.map((c) => [c.id, c.name])];
+  const logForm = `<section class="panel log-panel"><form id="quick-expense" class="log-grid" autocomplete="off">
+    <h2 class="log-title">Log expense</h2>
+    <label class="field log-desc">Description<input name="description" required maxlength="120" value="${e(draft.description || "")}"></label>
+    <label class="field"><span>Vendor <span class="hint">(helps close)</span></span><input name="vendor" maxlength="80" placeholder="e.g. Google Workspace" value="${e(draft.vendor || "")}"></label>
+    <label class="field">Amount ($)<input name="amount" type="number" required min="0.01" max="999999999.99" step="0.01" inputmode="decimal" placeholder="0.00" value="${e(draft.amount || "")}"></label>
+    <label class="field"><span>Client <span class="hint">(margin)</span></span><select name="clientId">${clientOptions.map(([id, name]) => `<option value="${e(id)}" ${draft.clientId === id ? "selected" : ""}>${e(name)}</option>`).join("")}</select></label>
+    <label class="field">Category<select name="category">${expenseCategories.map(([id, label]) => `<option value="${id}" ${draft.category === id ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="field">Date<input name="date" type="date" required max="${today}" value="${e(draft.date || today)}"></label>
+    <button class="primary log-btn" type="submit">Log</button>
+    <label class="check-line log-tax"><input type="checkbox" name="taxDeductible" ${draft.taxDeductible ? "checked" : ""}><span>Tax deductible</span></label>
+  </form></section>`;
+
+  const list = `<section class="panel"><div class="panel-head"><div><h2>Expenses</h2><p>${expenseFilter === "all" ? "All recorded dates" : e(expenseLabel(expenseFilter))}</p></div><div class="head-actions"><select id="expense-filter" aria-label="Filter expenses">${[["all", "All categories"], ...expenseCategories, ["uncategorized", "Uncategorized"]].map(([key, label]) => `<option value="${key}" ${expenseFilter === key ? "selected" : ""}>${label}</option>`).join("")}</select>${button("Export Excel", "export-expenses", "secondary")}</div></div>${
+    history.length
+      ? `<div class="kit-list exp-list">${history
+          .map((entry) => `<div class="kit-row exp-row"><button type="button" class="exp-main" data-action="edit-cash" data-id="${e(entry.id)}"><strong>${e(entry.description)}</strong><small>${[expenseLabel(entry.category), displayDate(entry.date), entry.vendor, entry.clientId ? clientName(entry.clientId) : "", entry.billId ? "Recurring" : "", entry.taxDeductible ? "Tax deductible" : ""].filter(Boolean).map(e).join(" · ")}</small></button><span class="exp-amount">${money(entry.amountCents / 100)}</span><button type="button" class="icon-btn exp-del" data-action="delete-expense" data-id="${e(entry.id)}" aria-label="Delete ${e(entry.description)}">×</button></div>`)
+          .join("")}</div>`
+      : empty("No expenses match this view.")
+  }</section>`;
 
   return (
     header(
       "Expenses",
       "Payments and monthly commitments · USD",
-      button("Set up monthly bill", "edit-bill") +
-        button("＋ Log expense", "log-expense", "primary"),
+      button("＋ Log expense in a form", "log-expense", "secondary"),
     ) +
     `<a class="expense-back" href="#finance">‹ Finance</a>
-    <div class="metrics cash-metrics">${metric("Paid this month", money(centsTotal(thisMonth) / 100), "Logged payments")}${metric("Monthly commitments", money(centsTotal(scheduled.filter((bill) => !bill.paused)) / 100), "Active recurring amounts")}${metric("Overdue bills", String(outstanding.length), outstanding.length ? money(centsTotal(outstanding) / 100) + " due" : "No overdue bills")}</div>
-    <section class="expense-category-section" aria-labelledby="expense-category-title">
-      <div class="expense-section-header"><h2 id="expense-category-title">Expense categories</h2><small>This month · select a category to filter history</small></div>
-      <div class="expense-categories">${expenseCategories
-        .map(
-          ([
-            key,
-            label,
-            detail,
-          ]) => `<button type="button" data-action="expense-category" data-id="${key}" class="expense-category" aria-pressed="${expenseFilter === key}">
-        <span class="expense-category-name">${label}</span><small>${detail}</small>
-        <strong>${money(centsTotal(thisMonth.filter((entry) => entry.category === key)) / 100)}</strong>
-      </button>`,
-        )
-        .join("")}</div>
-    </section>
-    ${panel(
-      "Recurring bills",
-      "Only recorded payments count as money out.",
-      scheduled.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Bill</th><th>Category</th><th>Next due</th><th>Monthly amount</th><th>Status</th><th></th></tr></thead><tbody>
-      ${scheduled
-        .map((bill) => {
-          const status = bill.paused
-            ? "Paused"
-            : bill.nextDue < today
-              ? "Overdue"
-              : bill.nextDue === today
-                ? "Due today"
-                : "Upcoming";
-          return `<tr><td><strong>${e(bill.description)}</strong></td><td>${expenseLabel(bill.category)}</td><td>${displayDate(bill.nextDue)}</td><td>${money(bill.amountCents / 100)}</td><td>${pill(status, status === "Overdue" ? "red" : status === "Due today" ? "amber" : "")}</td>
-          <td><div class="expense-row-actions">${bill.paused ? "" : recordButton("Record payment", "pay-bill", bill.id)}${recordButton("Edit", "edit-bill", bill.id)}</div></td></tr>`;
-        })
-        .join("")}</tbody></table></div>`
-        : empty("No monthly bills set up."),
-    )}
-    <div class="expense-history">${panel(
-      "Expense history",
-      "All recorded dates",
-      history.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Date paid</th><th>Description</th><th>Category</th><th>Amount</th><th></th></tr></thead><tbody>${history
-            .map(
-              (entry) =>
-                `<tr><td>${displayDate(entry.date)}</td><td><strong>${e(entry.description)}</strong>${entry.billId ? "<br><small>Recurring payment</small>" : ""}</td><td>${expenseLabel(entry.category)}</td><td>${money(entry.amountCents / 100)}</td><td>${recordButton("Edit", "edit-cash", entry.id)}</td></tr>`,
-            )
-            .join("")}</tbody></table></div>`
-        : empty("No expenses match this view."),
-      `<select id="expense-filter" aria-label="Filter expense history">${[["all", "All categories"], ...expenseCategories, ["uncategorized", "Uncategorized"]].map(([key, label]) => `<option value="${key}" ${expenseFilter === key ? "selected" : ""}>${label}</option>`).join("")}</select>`,
-    )}</div>`
+    <div class="metrics cash-metrics">${metric("Paid this month", money(centsTotal(thisMonth) / 100), "Logged payments")}${metric("Monthly commitments", money(centsTotal(scheduled.filter((bill) => !bill.paused)) / 100), "Active recurring amounts")}${metric("Overdue bills", String(overdue.length), overdue.length ? money(centsTotal(overdue) / 100) + " due" : "No overdue bills")}</div>` +
+    `<div class="exp-stack">${schedule}${quick}${logForm}${list}</div>`
+  );
+}
+function templateForm(id) {
+  const kit = (state.financeKit ??= emptyKit());
+  const t = kit.templates.find((x) => x.id === id);
+  const groups = kit.groups;
+  modal(
+    t ? "Edit template" : "Add template",
+    `<form id="template-form" data-id="${e(id)}" class="form-grid">
+      <label class="field full">Group<select name="groupId">${groups.map((g) => `<option value="${e(g.id)}" ${t?.groupId === g.id ? "selected" : ""}>${e(g.name)}</option>`).join("")}<option value="__new" ${groups.length ? "" : "selected"}>＋ New group…</option></select></label>
+      <label class="field full">New group name<input name="newGroup" maxlength="40" placeholder="e.g. Team pay, Software"><small>Only used with “New group”.</small></label>
+      <div class="field full">${field("Description", "description", "text", t?.description, 'required maxlength="120"')}</div>
+      ${field("Vendor", "vendor", "text", t?.vendor, 'maxlength="80"')}
+      ${field("Amount (USD, optional)", "amount", "number", t?.amountCents ? (t.amountCents / 100).toFixed(2) : "", 'min="0" max="999999999.99" step="0.01"')}
+      ${selectField("Category", "category", expenseCategories, t?.category || "software")}
+      ${selectField("Client (margin)", "clientId", [["", "Agency-wide"], ...state.clients.map((c) => [c.id, c.name])], t?.clientId || "")}
+      ${formButton(t ? "Save template" : "Add template")}</form>`,
+    t ? button("Delete template", "delete-template", "subtle", `data-id="${e(t.id)}"`) : "",
+  );
+}
+function organizeTemplates() {
+  const kit = (state.financeKit ??= emptyKit());
+  const groups = groupTemplates(kit);
+  modal(
+    "Organize templates",
+    `<div class="organize">${groups
+      .map(
+        (g) => `<div class="org-group"><div class="org-head">${g.id ? `<input class="org-name" data-group-name="${e(g.id)}" value="${e(g.name)}" maxlength="40" aria-label="Group name">` : `<strong>${e(g.name)}</strong>`}${g.id ? `${button("↑", "group-up", "icon-btn", `data-id="${e(g.id)}" aria-label="Move group up"`)}${button("↓", "group-down", "icon-btn", `data-id="${e(g.id)}" aria-label="Move group down"`)}${button("Delete group", "delete-group", "subtle", `data-id="${e(g.id)}"`)}` : ""}</div>${g.templates
+          .map((t) => `<div class="org-row"><span>${e(t.description)}</span>${button("↑", "template-up", "icon-btn", `data-id="${e(t.id)}" aria-label="Move up"`)}${button("↓", "template-down", "icon-btn", `data-id="${e(t.id)}" aria-label="Move down"`)}${button("Edit", "edit-template", "text-btn", `data-id="${e(t.id)}"`)}</div>`)
+          .join("")}</div>`,
+      )
+      .join("") || empty("No templates yet.")}<p class="muted">Deleting a group keeps its templates under “Other”.</p></div>`,
   );
 }
 function billForm(id) {
@@ -1178,7 +1250,7 @@ function cashForm(direction, id, bill) {
     ${field(direction === "in" ? "Date received" : "Date paid", "date", "date", entry?.date ?? date, `required max="${date}"`)}
     ${field("Amount (USD)", "amount", "number", payment ? (payment.amountCents / 100).toFixed(2) : "", 'required min="0.01" max="999999999.99" step="0.01"')}
     <div class="field full">${field("Description", "description", "text", payment?.description, 'required maxlength="120"')}</div>
-    ${direction === "in" ? '<p class="field full">If the payment is already in the income ledger, edit that entry.</p>' : selectField("Category", "category", expenseCategories, defaultCategory)}
+    ${direction === "in" ? '<p class="field full">If the payment is already in the income ledger, edit that entry.</p>' : selectField("Category", "category", expenseCategories, defaultCategory) + field("Vendor", "vendor", "text", payment?.vendor, 'maxlength="80"') + selectField("Client (margin)", "clientId", [["", "Agency-wide"], ...state.clients.map((c) => [c.id, c.name])], payment?.clientId || "") + `<label class="check-line field full"><input type="checkbox" name="taxDeductible" ${payment?.taxDeductible ? "checked" : ""}><span>Tax deductible</span></label>`}
     ${bill ? `<p class="field full">Monthly bill due ${displayDate(bill.nextDue)}. Saving this payment advances the next due date.</p>` : ""}
     ${formButton(entry ? "Save changes" : `Save ${label}`)}</form>`,
   );
@@ -1364,13 +1436,7 @@ function render() {
   $(".top-actions .avatar").textContent = me ? me.name.split(/\s+/).slice(0, 2).map((x) => x[0] || "").join("").toUpperCase() || "?" : "RT";
   $(".top-actions .avatar").title = me ? `${me.name} · Settings` : "Settings";
   $("#crumb-root").textContent = account.workspaceName();
-  $("#navigation").innerHTML = nav
-    .filter(([id]) => account.canSee(id))
-    .map(
-      ([id, label]) =>
-        `<a href="#${id}" class="nav-item ${id === route || (id === "finance" && route === "expenses") ? "active" : ""}" ${id === route ? 'aria-current="page"' : ""}>${icon(id)}<span>${label}</span></a>`,
-    )
-    .join("");
+  renderSidebar(me);
   $("#crumb").textContent = nav.find((n) => n[0] === route)?.[1] ?? "Expenses";
   document.title = `${account.workspaceName()} · ${$("#crumb").textContent}`;
   $("#main").innerHTML = views[route]();
@@ -1383,6 +1449,82 @@ function render() {
       ? "Live · applications and posts in the RTS Recruiting Google Sheet"
       : "Demo · saved in this browser";
   document.body.classList.remove("nav-open");
+}
+// ── Sidebar: pages in groups. Each person can fold groups, hide pages, reorder
+// them and shrink the sidebar to icons; that's kept in this browser only.
+const NAV_GROUPS = [
+  ["operations", "Operations", ["overview", "calendar", "alerts", "documents", "finance"]],
+  ["clients", "Clients", ["clients", "coverage"]],
+  ["team", "Team", ["team", "shadow-management", "shadow-training"]],
+  ["hiring", "Hiring", ["recruiting", "job-posts"]],
+];
+const NAV_KEY = "rts-nav-v1";
+const chevron = '<svg class="nav-chev" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+function navPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(NAV_KEY) || "{}");
+    return { folded: p.folded || [], hidden: p.hidden || [], order: p.order || {}, mini: Boolean(p.mini) };
+  } catch {
+    return { folded: [], hidden: [], order: {}, mini: false };
+  }
+}
+function setNavPrefs(change) {
+  const next = { ...navPrefs(), ...change };
+  try { localStorage.setItem(NAV_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
+  return next;
+}
+function groupPages(gid, ids) {
+  const order = navPrefs().order[gid] || [];
+  return [...order.filter((id) => ids.includes(id)), ...ids.filter((id) => !order.includes(id))];
+}
+const navLabel = (id) => nav.find((n) => n[0] === id)?.[1] || id;
+function ensureSidebarShell() {
+  const side = $(".sidebar");
+  if (!side || side.dataset.shell) return;
+  side.dataset.shell = "1";
+  $(".sidebar .brand")?.insertAdjacentHTML("afterend", `<button class="side-mini-toggle icon-btn" type="button" data-action="nav-mini" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button><button class="side-search" type="button" data-action="open-search"><span aria-hidden="true">⌕</span><span class="side-label">Go to workspace</span><kbd>⌘K</kbd></button>`);
+  $(".sidebar-bottom")?.insertAdjacentHTML("afterbegin", `<button class="side-link" type="button" data-action="nav-customize"><span aria-hidden="true">✎</span><span class="side-label">Customize navigation</span></button><div id="side-user"></div>`);
+}
+function renderSidebar(me) {
+  ensureSidebarShell();
+  const prefs = navPrefs();
+  document.querySelector(".app")?.classList.toggle("side-mini", prefs.mini);
+  const toggle = $(".side-mini-toggle");
+  if (toggle) {
+    toggle.textContent = prefs.mini ? "›" : "‹";
+    toggle.setAttribute("aria-label", prefs.mini ? "Expand sidebar" : "Collapse sidebar");
+    toggle.title = toggle.getAttribute("aria-label");
+  }
+  const activeId = route === "expenses" ? "finance" : route;
+  $("#navigation").innerHTML = NAV_GROUPS.map(([gid, label, ids]) => {
+    const pages = groupPages(gid, ids).filter((id) => account.canSee(id) && (!prefs.hidden.includes(id) || id === activeId));
+    if (!pages.length) return "";
+    const folded = prefs.folded.includes(gid);
+    const shown = folded ? pages.filter((id) => id === activeId) : pages;
+    return `<div class="nav-group"><button type="button" class="nav-group-head" data-action="nav-fold" data-id="${gid}" aria-expanded="${!folded}"><span>${label}</span>${chevron}</button>${shown
+      .map((id) => `<a href="#${id}" class="nav-item ${id === activeId ? "active" : ""}" ${id === route ? 'aria-current="page"' : ""} title="${e(navLabel(id))}">${icon(id)}<span>${navLabel(id)}</span></a>`)
+      .join("")}</div>`;
+  }).join("");
+  const user = $("#side-user");
+  if (user) {
+    const name = me ? me.name : "Demo workspace";
+    const initialsOf = name.split(/\s+/).slice(0, 2).map((x) => x[0] || "").join("").toUpperCase() || "RT";
+    user.innerHTML = `<a class="side-user ${route === "settings" ? "active" : ""}" href="#settings" title="Settings"><span class="side-avatar">${e(initialsOf)}</span><span class="side-label"><strong>${e(name)}</strong><small>${me ? e(roleLabel(me.role)) : "Demo"}</small></span></a>${me ? `<button class="side-link" type="button" data-action="sign-out"><span aria-hidden="true">⇥</span><span class="side-label">Sign out</span></button>` : ""}`;
+  }
+}
+function customizeNav() {
+  const prefs = navPrefs();
+  modal(
+    "Customize navigation",
+    `<p class="muted">Only changes this browser. Pages your role can't open never show.</p><div class="organize">${NAV_GROUPS.map(([gid, label, ids]) => {
+      const pages = groupPages(gid, ids).filter((id) => account.canSee(id));
+      if (!pages.length) return "";
+      return `<div class="org-group"><div class="org-head"><strong>${label}</strong></div>${pages
+        .map((id) => `<div class="org-row"><label class="check-line"><input type="checkbox" data-nav-show="${id}" ${prefs.hidden.includes(id) ? "" : "checked"}><span>${e(navLabel(id))}</span></label>${button("↑", "nav-up", "icon-btn", `data-id="${gid}:${id}" aria-label="Move ${e(navLabel(id))} up"`)}${button("↓", "nav-down", "icon-btn", `data-id="${gid}:${id}" aria-label="Move ${e(navLabel(id))} down"`)}</div>`)
+        .join("")}</div>`;
+    }).join("")}</div>`,
+    button("Reset to default", "nav-reset", "subtle") + button("Done", "close", "primary"),
+  );
 }
 function modal(title, body, foot = "") {
   const m = $("#modal");
@@ -1429,7 +1571,7 @@ function clientDetail(id) {
     `<div class="client-hero">${clientFace(c, "large")}<div><p>${e(c.type)} · ${e(c.owner)} · ${c.creators} creators</p><div style="margin:10px 0 0">${stagePill(c.stage)}</div>
       <div class="client-photo-actions"><label class="secondary" for="client-photo">${PHOTO_RE.test(c.photo || "") ? "Change photo" : "Add photo"}</label><input id="client-photo" type="file" accept="image/png,image/jpeg,image/webp" data-id="${e(c.id)}" class="sr-only">${PHOTO_RE.test(c.photo || "") ? button("Remove photo", "client-photo-remove", "subtle", `data-id="${e(c.id)}"`) : ""}</div></div></div>
       <form id="client-meta" data-id="${e(c.id)}" class="form-grid client-meta">${field("Monthly value (USD)", "monthlyValue", "number", c.monthlyValue ?? "", 'min="0" max="100000000" step="1"')}${field("Onboarded on", "onboardedAt", "date", c.onboardedAt || "", 'max="9999-12-31"')}<div class="field full"><button class="secondary" type="submit">Save value and date</button></div></form>
-      <div style="margin:15px 0"></div><p style="margin-bottom:18px">${e(c.note || "No note entered.")}</p><h3>Onboarding requirements</h3>${["Creator authorization recorded", "Service scope & billing terms agreed", "Creator dossier approved", "Operators & relief assigned"].map((label, i) => `<label class="check-line"><input type="checkbox" data-check="client-check" data-id="${e(c.id)}" data-index="${i}" ${c.checks[i] ? "checked" : ""}><span><strong>${label}</strong></span></label>`).join("")}<form id="edit-note" data-id="${e(c.id)}" style="margin-top:16px"><label class="field">Operational note<textarea name="note" maxlength="600" rows="3">${e(c.note)}</textarea></label><button class="secondary" style="margin-top:12px" type="submit">Save note</button></form>`,
+      ${account.canSee("finance") ? (() => { const m = clientMargin(c, state.cashTransactions, todayInBangkok().slice(0, 7)); return `<p class="client-margin">This month: costs ${money(m.costCents / 100)} · margin <strong class="${m.marginCents < 0 ? "red-text" : "positive"}">${money(m.marginCents / 100)}</strong></p>`; })() : ""}<div style="margin:15px 0"></div><p style="margin-bottom:18px">${e(c.note || "No note entered.")}</p><h3>Onboarding requirements</h3>${["Creator authorization recorded", "Service scope & billing terms agreed", "Creator dossier approved", "Operators & relief assigned"].map((label, i) => `<label class="check-line"><input type="checkbox" data-check="client-check" data-id="${e(c.id)}" data-index="${i}" ${c.checks[i] ? "checked" : ""}><span><strong>${label}</strong></span></label>`).join("")}<form id="edit-note" data-id="${e(c.id)}" style="margin-top:16px"><label class="field">Operational note<textarea name="note" maxlength="600" rows="3">${e(c.note)}</textarea></label><button class="secondary" style="margin-top:12px" type="submit">Save note</button></form>`,
   );
 }
 function taskForm(task, date = "") {
@@ -1533,6 +1675,118 @@ document.addEventListener("click", (ev) => {
     );
     if (bill) cashForm("out", undefined, bill);
   }
+  if (a === "nav-fold") {
+    const folded = navPrefs().folded;
+    setNavPrefs({ folded: folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id] });
+    render();
+    $(`[data-action="nav-fold"][data-id="${id}"]`)?.focus();
+  }
+  if (a === "nav-mini") {
+    setNavPrefs({ mini: !navPrefs().mini });
+    render();
+  }
+  if (a === "open-search") {
+    document.body.classList.remove("nav-open");
+    if (!account.gated()) searchModal();
+  }
+  if (a === "nav-customize") customizeNav();
+  if (a === "nav-up" || a === "nav-down") {
+    const [gid, page] = id.split(":");
+    const ids = NAV_GROUPS.find(([g]) => g === gid)?.[2] || [];
+    const list = groupPages(gid, ids).map((x) => ({ id: x }));
+    const order = navPrefs().order;
+    setNavPrefs({ order: { ...order, [gid]: move(list, page, a === "nav-up" ? -1 : 1).map((x) => x.id) } });
+    customizeNav();
+    render();
+    $(`[data-action="${a}"][data-id="${id}"]`)?.focus();
+  }
+  if (a === "nav-reset") {
+    setNavPrefs({ folded: [], hidden: [], order: {}, mini: false });
+    customizeNav();
+    render();
+  }
+  if (a === "schedule-tab") {
+    scheduleTab = id;
+    render();
+    $(`[data-action="schedule-tab"][data-id="${id}"]`)?.focus();
+  }
+  if (a === "expense-reviewed") {
+    const entry = state.cashTransactions.find((item) => item.id === id);
+    if (entry) {
+      entry.reviewed = true;
+      save("Marked as reviewed");
+      render();
+    }
+  }
+  if (a === "use-template") {
+    const t = state.financeKit?.templates.find((x) => x.id === id);
+    if (t) {
+      expenseDraft = {
+        description: t.description,
+        vendor: t.vendor || "",
+        amount: t.amountCents ? (t.amountCents / 100).toFixed(2) : "",
+        category: t.category,
+        clientId: state.clients.some((c) => c.id === t.clientId) ? t.clientId : "",
+        date: todayInBangkok(),
+      };
+      render();
+      const amount = $('#quick-expense [name="amount"]');
+      amount?.scrollIntoView({ block: "center", behavior: "smooth" });
+      amount?.focus({ preventScroll: true });
+    }
+  }
+  if (a === "edit-template") templateForm(id);
+  if (a === "organize-templates") organizeTemplates();
+  if (["group-up", "group-down", "template-up", "template-down"].includes(a)) {
+    const kit = state.financeKit;
+    const step = a.endsWith("up") ? -1 : 1;
+    if (a.startsWith("group")) kit.groups = move(kit.groups, id, step);
+    else {
+      // Move within the template's own group.
+      const t = kit.templates.find((x) => x.id === id);
+      const same = kit.templates.filter((x) => x.groupId === t?.groupId);
+      const moved = move(same, id, step);
+      let k = 0;
+      kit.templates = kit.templates.map((x) => (x.groupId === t?.groupId ? moved[k++] : x));
+    }
+    save();
+    organizeTemplates();
+    render();
+  }
+  if (a === "delete-group") {
+    const kit = state.financeKit;
+    kit.groups = kit.groups.filter((g) => g.id !== id);
+    save("Group deleted; its templates are under Other");
+    organizeTemplates();
+    render();
+  }
+  if (a === "delete-template") {
+    const kit = state.financeKit;
+    kit.templates = kit.templates.filter((t) => t.id !== id);
+    finishRecord("Template deleted");
+  }
+  if (a === "export-expenses") {
+    const csv = expensesCsv(state.cashTransactions, { categoryLabel: expenseLabel, clientName });
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `rts-expenses-${todayInBangkok()}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  if (a === "delete-expense") {
+    const entry = state.cashTransactions.find((item) => item.id === id);
+    if (entry)
+      modal(
+        "Delete expense?",
+        `<p><strong>${e(entry.description)}</strong> · ${money(entry.amountCents / 100)} · ${displayDate(entry.date)}</p><p>It's removed for everyone. ${entry.billId ? "The bill's next due date doesn't change." : ""}</p>`,
+        button("Cancel", "close", "secondary") + button("Delete expense", "confirm-delete-expense", "primary", `data-id="${e(id)}"`),
+      );
+  }
+  if (a === "confirm-delete-expense") {
+    state.cashTransactions = state.cashTransactions.filter((item) => item.id !== id);
+    finishRecord("Expense deleted");
+  }
   if (a === "expense-category") {
     expenseFilter = expenseFilter === id ? "all" : id;
     render();
@@ -1619,7 +1873,45 @@ document.addEventListener("click", (ev) => {
     } else go(id);
   }
 });
+document.addEventListener(
+  "toggle",
+  (ev) => {
+    if (!ev.target.matches?.(".kit-group")) return;
+    if (ev.target.open) closedGroups.delete(ev.target.dataset.group);
+    else closedGroups.add(ev.target.dataset.group);
+  },
+  true,
+);
+document.addEventListener("input", (ev) => {
+  const form = ev.target.closest?.("#quick-expense");
+  if (!form) return;
+  const d = Object.fromEntries(new FormData(form));
+  expenseDraft = { ...d, taxDeductible: form.elements.taxDeductible.checked };
+});
 document.addEventListener("change", (ev) => {
+  if (ev.target.matches?.("[data-nav-show]")) {
+    const page = ev.target.dataset.navShow;
+    const hidden = navPrefs().hidden.filter((x) => x !== page);
+    setNavPrefs({ hidden: ev.target.checked ? hidden : [...hidden, page] });
+    render();
+    return;
+  }
+  if (ev.target.matches?.("[data-group-name]")) {
+    const g = state.financeKit?.groups.find((x) => x.id === ev.target.dataset.groupName);
+    const name = ev.target.value.trim().slice(0, 40);
+    if (g && name) {
+      g.name = name;
+      save("Group renamed");
+      render();
+    }
+    return;
+  }
+  if (ev.target.closest?.("#quick-expense")) {
+    const form = ev.target.closest("#quick-expense");
+    expenseDraft = { ...Object.fromEntries(new FormData(form)), taxDeductible: form.elements.taxDeductible.checked };
+    return;
+  }
+
   const el = ev.target;
   if (alerts.onChange(el) || docs.onChange(el)) return;
   if (el.id === "client-photo" && el.files?.[0]) {
@@ -1696,6 +1988,62 @@ document.addEventListener("submit", (ev) => {
   if (jobs.onSubmit(f, d)) return;
   if (alerts.onSubmit(f, d)) return;
   if (docs.onSubmit(f, d)) return;
+  if (f.id === "quick-expense") {
+    const description = String(d.description || "").trim();
+    const amountCents = Math.round(Number(d.amount) * 100);
+    if (!description || !d.date || d.date > todayInBangkok() || !isExpenseCategory(d.category) || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 99999999999)
+      return toast("Enter a description, amount, category and a date that isn't in the future.");
+    state.cashTransactions.unshift({
+      id: uid(),
+      direction: "out",
+      description: description.slice(0, 120),
+      vendor: String(d.vendor || "").trim().slice(0, 80),
+      amountCents,
+      category: d.category,
+      clientId: state.clients.some((c) => c.id === d.clientId) ? d.clientId : "",
+      taxDeductible: f.elements.taxDeductible.checked,
+      date: d.date,
+    });
+    expenseDraft = null;
+    if (expenseFilter !== "all" && expenseFilter !== d.category) expenseFilter = "all";
+    finishRecord(`Expense logged · ${money(amountCents / 100)}`);
+    return;
+  }
+  if (f.id === "template-form") {
+    const kit = (state.financeKit ??= emptyKit());
+    const description = String(d.description || "").trim();
+    const amountCents = d.amount === "" ? 0 : Math.round(Number(d.amount) * 100);
+    if (!description || !isExpenseCategory(d.category) || !Number.isSafeInteger(amountCents) || amountCents < 0 || amountCents > 99999999999) return toast("Enter a description and category.");
+    let groupId = d.groupId;
+    if (groupId === "__new" || !kit.groups.some((g) => g.id === groupId)) {
+      const name = String(d.newGroup || "").trim().slice(0, 40);
+      if (!name) return toast("Name the new group.");
+      const existing = kit.groups.find((g) => g.name.toLowerCase() === name.toLowerCase());
+      groupId = existing ? existing.id : uid();
+      if (!existing) kit.groups.push({ id: groupId, name });
+    }
+    const fields = {
+      groupId,
+      description: description.slice(0, 120),
+      vendor: String(d.vendor || "").trim().slice(0, 80),
+      amountCents,
+      category: d.category,
+      clientId: state.clients.some((c) => c.id === d.clientId) ? d.clientId : "",
+    };
+    const t = kit.templates.find((x) => x.id === f.dataset.id);
+    if (t) Object.assign(t, fields);
+    else kit.templates.push({ id: uid(), ...fields });
+    finishRecord(t ? "Template saved" : "Template added");
+    return;
+  }
+  if (f.id === "billing-email-form") {
+    const email = String(d.email || "").trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return toast("That email doesn't look right.");
+    (state.financeKit ??= emptyKit()).billingEmail = email;
+    save("Billing email saved");
+    render();
+    return;
+  }
   if (f.id === "bill-form") {
     const bill = state.recurringExpenses.find(
       (item) => item.id === f.dataset.id,
@@ -1764,7 +2112,14 @@ document.addEventListener("submit", (ev) => {
     }
     const record = {
       id: entry?.id ?? uid(),
-      ...(direction === "out" ? { category: d.category } : {}),
+      ...(direction === "out"
+        ? {
+            category: d.category,
+            vendor: String(d.vendor || "").trim().slice(0, 80),
+            clientId: state.clients.some((c) => c.id === d.clientId) ? d.clientId : "",
+            taxDeductible: f.elements.taxDeductible?.checked === true,
+          }
+        : {}),
       ...(bill ? { billId: bill.id, billDue: bill.nextDue } : {}),
       direction,
       description,
