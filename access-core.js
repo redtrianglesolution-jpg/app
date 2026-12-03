@@ -35,6 +35,7 @@ export const ACTIONS = {
   alertState: LEADS, alertSend: LEADS, alertAddTarget: ADMINS, alertRemoveTarget: ADMINS,
   listUsers: ADMINS, addUser: ADMINS, updateUser: ADMINS, resetUser: ADMINS, removeUser: ADMINS,
   saveSettings: ADMINS,
+  billingInbox: ADMINS, billingScan: ADMINS, billingMark: ADMINS,
 };
 export function can(role, action) {
   return Object.prototype.hasOwnProperty.call(ACTIONS, action) && ACTIONS[action].indexOf(role) >= 0;

@@ -1661,3 +1661,16 @@ button.avatar:hover { background: var(--red); color: #fff; }
   .exp-stack .panel-head .head-actions { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
   .exp-stack .panel-head .head-actions > * { flex: 1 1 140px; }
 }
+
+/* Expenses → From email (bills found in the RTS Gmail) */
+.bill-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.bill-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.bill-chip { border: 1px solid var(--line, #2a2a2a); padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.bill-chip small { opacity: .6; }
+.bill-alert { border-left: 3px solid var(--red, #e10600); padding: 8px 10px; margin: 0 0 10px; font-size: 13px; background: rgba(225, 6, 0, .08); }
+.bill-dup { color: var(--amber, #f5a524); font-weight: 600; }
+.bill-row small { white-space: normal; overflow-wrap: anywhere; }
+.bill-open { text-decoration: none; }
+.bill-row { flex-wrap: wrap; row-gap: 6px; }
+.bill-row > div:first-child { flex-basis: 100%; }
+.bill-row .kit-amount { margin-right: auto; }

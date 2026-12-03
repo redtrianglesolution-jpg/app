@@ -16,6 +16,7 @@ import { createAlerts } from "./alerts-view.js";
 import { createDocs } from "./docs-view.js";
 import { createAccount } from "./account-view.js";
 import { homePage, roleLabel } from "./access-core.js";
+import { billDraft, billSummary, looksLogged } from "./billing-inbox.js";
 import { clientMargin, dueNext, emptyKit, expensesCsv, groupTemplates, monthlySpend, move, needsReview } from "./finance-kit.js";
 const KEY = "rts-inhouse-prototype-v1";
 const icons = {
@@ -717,7 +718,50 @@ const displayDate = (date) =>
     timeZone: "UTC",
   }).format(new Date(date + "T00:00:00Z"));
 
-let scheduleTab = "due"; // due | spend | review
+let scheduleTab = "due"; // due | spend | review | email
+// Bills found in the RTS Gmail (apps-script/billing.js), loaded on demand.
+let billing = { items: [], on: false, lastScan: "", loaded: false, loading: false, error: "" };
+let billingFrom = ""; // the email the Log expense form was filled from
+async function loadBilling(action = "billingInbox") {
+  if (!sync?.isLive() || billing.loading) return;
+  billing.loading = true;
+  if (action === "billingScan") render();
+  try {
+    const body = await sync.api(action, action === "billingScan" ? { days: 60 } : {});
+    billing = { ...billing, items: body.items || [], on: Boolean(body.on), lastScan: body.lastScan || "", error: "" };
+    if (action === "billingScan") toast(body.added ? `${body.added} new bill email${body.added === 1 ? "" : "s"} found` : "No new bill emails");
+  } catch (err) {
+    billing.error = err.message;
+  }
+  billing.loading = false;
+  billing.loaded = true;
+  if (location.hash === "#expenses") render();
+}
+const BILL_KIND = { invoice: ["Invoice", "amber"], receipt: ["Receipt", ""], renewal: ["Renewal", ""], failed: ["Payment failed", "red"] };
+const billMoney = (it) => (it.amountCents ? (it.currency === "USD" ? money(it.amountCents / 100) : `${(it.amountCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} ${e(it.currency)}`) : "—");
+function billingTab(paid) {
+  if (!sync?.isLive()) return `<p class="kit-empty">Sign in online to see bills from the RTS Gmail.</p>`;
+  if (!billing.loaded) { loadBilling(); return `<p class="kit-empty">Checking the RTS Gmail…</p>`; }
+  if (billing.error) return `<p class="kit-empty">Couldn't read the billing inbox: ${e(billing.error)}</p>`;
+  if (!billing.on) return `<p class="kit-empty">Gmail isn't connected yet. In the Apps Script editor, run <strong>authorizeBilling</strong> once and click Allow.</p>`;
+  const open = billing.items.filter((it) => it.status === "new");
+  const done = billing.items.filter((it) => it.status !== "new");
+  const row = (it) => {
+    const dup = it.status === "new" && looksLogged(it, paid);
+    const [kind, tone] = BILL_KIND[it.kind] || BILL_KIND.receipt;
+    const actions = it.status === "new"
+      ? `${button("Add", "use-bill-email", "text-btn", `data-id="${e(it.id)}"`)}${button("Ignore", "ignore-bill-email", "subtle", `data-id="${e(it.id)}"`)}`
+      : `${pill(it.status === "added" ? "Added" : "Ignored")}${button("Undo", "reopen-bill-email", "subtle", `data-id="${e(it.id)}"`)}`;
+    return `<div class="kit-row bill-row"><div><strong>${e(it.vendor || "Unknown")}</strong><small>${displayDate(String(it.date).slice(0, 10))} · ${e(it.subject)}${dup ? ` · <b class="bill-dup">looks logged already (${e(dup.description)})</b>` : ""}</small></div><div class="kit-amount">${billMoney(it)}</div>${pill(kind, tone)}<div class="expense-row-actions">${actions}<a class="text-btn bill-open" href="${e(it.link)}" target="_blank" rel="noopener noreferrer">Open</a></div></div>`;
+  };
+  const sum = billSummary(billing.items);
+  const top = sum.vendors.slice(0, 6).map((v) => `<span class="bill-chip">${e(v.vendor)} · ${v.currency === "USD" ? money(v.cents / 100) : `${(v.cents / 100).toFixed(2)} ${e(v.currency)}`} <small>×${v.count}</small></span>`).join("");
+  return `<div class="bill-head"><small class="muted">${billing.lastScan ? `Last checked ${e(new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date(billing.lastScan)))}` : "Not checked yet"} · checks every 6 hours · read only</small>${button(billing.loading ? "Checking…" : "Check now", "scan-billing", "secondary", billing.loading ? "disabled" : "")}</div>
+    ${sum.failed.length ? `<p class="bill-alert">${sum.failed.length} failed payment${sum.failed.length === 1 ? "" : "s"}: ${sum.failed.slice(0, 3).map((f) => e(f.vendor)).join(", ")}. Check the card on those accounts.</p>` : ""}
+    ${top ? `<div class="bill-chips">${top}</div>` : ""}
+    ${open.length ? `<div class="kit-list">${open.slice(0, 60).map(row).join("")}</div>` : `<p class="kit-empty">No new bill emails. Everything found is added or ignored.</p>`}
+    ${done.length ? `<details class="kit-details"><summary>Done (${done.length})</summary><div class="kit-list">${done.slice(0, 100).map(row).join("")}</div></details>` : ""}`;
+}
 const closedGroups = new Set(); // quick-log groups this person folded
 let expenseDraft = null; // the inline Log expense form, kept across re-renders
 const clientName = (id) => state.clients.find((c) => c.id === id)?.name || "Removed client";
@@ -736,11 +780,14 @@ function expenses() {
     .sort((a, b) => b.date.localeCompare(a.date));
   const draft = expenseDraft || { date: today, category: isExpenseCategory(expenseFilter) ? expenseFilter : "software", clientId: "" };
 
-  const tabs = [["due", "Due next"], ["spend", "Monthly spend"], ["review", `Needs review (${review.length})`]]
+  const newBills = billing.items.filter((it) => it.status === "new").length;
+  const tabs = [["due", "Due next"], ["spend", "Monthly spend"], ["review", `Needs review (${review.length})`], ["email", `From email${newBills ? ` (${newBills})` : ""}`]]
     .map(([id, label]) => `<button type="button" class="seg ${scheduleTab === id ? "on" : ""}" data-action="schedule-tab" data-id="${id}" aria-pressed="${scheduleTab === id}">${label}</button>`)
     .join("");
   let tabBody;
-  if (scheduleTab === "spend") {
+  if (scheduleTab === "email") {
+    tabBody = billingTab(paid);
+  } else if (scheduleTab === "spend") {
     const months = monthlySpend(paid, today, 6);
     const top = Math.max(1, ...months.map((m) => m.totalCents));
     tabBody = `<div class="spend-months">${months
@@ -1705,6 +1752,29 @@ document.addEventListener("click", (ev) => {
     customizeNav();
     render();
   }
+  if (a === "scan-billing") loadBilling("billingScan");
+  if (a === "use-bill-email") {
+    const it = billing.items.find((x) => x.id === id);
+    if (it) {
+      expenseDraft = billDraft(it, todayInBangkok());
+      billingFrom = it.id;
+      if (it.currency && it.currency !== "USD" && it.amountCents) toast(`The email says ${(it.amountCents / 100).toFixed(2)} ${it.currency}. Enter the USD amount.`);
+      render();
+      const amount = $('#quick-expense [name="amount"]');
+      amount?.scrollIntoView({ block: "center", behavior: "smooth" });
+      amount?.focus({ preventScroll: true });
+    }
+  }
+  if (a === "ignore-bill-email" || a === "reopen-bill-email") {
+    const it = billing.items.find((x) => x.id === id);
+    if (it) {
+      const status = a === "ignore-bill-email" ? "ignored" : "new";
+      it.status = status;
+      it.expenseId = "";
+      render();
+      sync.api("billingMark", { id, status }).catch((err) => { toast(err.message); loadBilling(); });
+    }
+  }
   if (a === "schedule-tab") {
     scheduleTab = id;
     render();
@@ -1721,6 +1791,7 @@ document.addEventListener("click", (ev) => {
   if (a === "use-template") {
     const t = state.financeKit?.templates.find((x) => x.id === id);
     if (t) {
+      billingFrom = "";
       expenseDraft = {
         description: t.description,
         vendor: t.vendor || "",
@@ -1993,8 +2064,9 @@ document.addEventListener("submit", (ev) => {
     const amountCents = Math.round(Number(d.amount) * 100);
     if (!description || !d.date || d.date > todayInBangkok() || !isExpenseCategory(d.category) || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 99999999999)
       return toast("Enter a description, amount, category and a date that isn't in the future.");
+    const newId = uid();
     state.cashTransactions.unshift({
-      id: uid(),
+      id: newId,
       direction: "out",
       description: description.slice(0, 120),
       vendor: String(d.vendor || "").trim().slice(0, 80),
@@ -2005,6 +2077,12 @@ document.addEventListener("submit", (ev) => {
       date: d.date,
     });
     expenseDraft = null;
+    if (billingFrom) {
+      const it = billing.items.find((x) => x.id === billingFrom);
+      if (it) { it.status = "added"; it.expenseId = newId; }
+      sync.api("billingMark", { id: billingFrom, status: "added", expenseId: newId }).catch((err) => toast(err.message));
+      billingFrom = "";
+    }
     if (expenseFilter !== "all" && expenseFilter !== d.category) expenseFilter = "all";
     finishRecord(`Expense logged · ${money(amountCents / 100)}`);
     return;
