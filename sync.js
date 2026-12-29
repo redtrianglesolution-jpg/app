@@ -24,6 +24,15 @@ export function createSync(ctx) {
   let timer = null;
   let pushing = Promise.resolve();
   let bot = {};
+  // The backend's answer the page was last drawn from by a pull ("" = none, or
+  // the records here changed since without a redraw).
+  let drawn = "";
+  // The Bangkok day of that drawing. The page shows today in many places (this
+  // month, overdue bills, the date a new expense gets), so the first refresh of
+  // a new day draws it again even when the answer is the same.
+  let drawnDay = "";
+  const today = () => ctx.today?.() || "";
+  const answerOf = (body) => JSON.stringify([body.applications || [], body.bot || {}, body.workspace?.jobs || null, body.workspace?.recruitingRules || null]);
 
   const url = () => read(URL_KEY) || LIVE_APP_URL;
   const token = () => read(TOKEN_KEY);
@@ -56,6 +65,12 @@ export function createSync(ctx) {
       await pushing;
       const body = await call("pull");
       const st = getState();
+      // A background refresh that brought back exactly what the page was last
+      // drawn from, and this browser still holds: nothing to store or redraw
+      // (redrawing a long page every two minutes freezes it, and drops
+      // whatever is being typed).
+      const answer = answerOf(body);
+      if (quiet && status === "live" && answer === drawn && drawnDay === today() && nothingNew(body, st)) return;
       st.applicants = body.applications || [];
       bot = body.bot || {};
       pushed.apps = Object.fromEntries(st.applicants.map((a) => [a.ref, JSON.stringify(a)]));
@@ -70,13 +85,38 @@ export function createSync(ctx) {
       pushed.workspace = body.workspace?.jobs ? JSON.stringify(workspacePayload()) : "";
       status = "live"; lastError = "";
       ctx.persist();
+      // Noted before drawing: if midnight passes while the page is drawn, it was
+      // drawn for the old day and the next refresh must draw it again.
+      const day = today();
       render();
+      drawn = body.workspace?.jobs ? answer : "";
+      drawnDay = day;
       if (!body.workspace?.jobs) schedule();
     } catch (err) {
-      status = "error"; lastError = err.message;
+      status = "error"; lastError = err.message; drawn = "";
       if (!quiet) toast(`Google Sheet: ${err.message}`);
       render();
     }
+  }
+
+  // Is the backend's answer, value for value, what the workspace holds now?
+  // Together with "it is the answer the page was last drawn from" (`drawn`),
+  // only then is a pull a no-op. Anything else (a record changed on either
+  // side, a save's answer that put the backend's copy here without a redraw,
+  // no job data saved yet, the bot's status) takes the normal path.
+  function nothingNew(body, st) {
+    const theirs = body.applications || [];
+    const mine = st.applicants || [];
+    if (theirs.length !== mine.length || !body.workspace?.jobs) return false;
+    const snaps = mine.map((a) => JSON.stringify(a));
+    if (theirs.some((a, i) => JSON.stringify(a) !== snaps[i])) return false;
+    if (JSON.stringify(body.bot || {}) !== JSON.stringify(bot)) return false;
+    if (JSON.stringify(body.workspace.jobs) !== JSON.stringify(st.jobs)) return false;
+    if (body.workspace.recruitingRules && JSON.stringify(body.workspace.recruitingRules) !== JSON.stringify(st.recruitingRules)) return false;
+    // What a full pull would also note: everything here is as saved.
+    pushed.apps = Object.fromEntries(mine.map((a, i) => [a.ref, snaps[i]]));
+    pushed.workspace = JSON.stringify(workspacePayload());
+    return true;
   }
 
   async function flush() {
@@ -94,6 +134,7 @@ export function createSync(ctx) {
         if (body.record && i >= 0 && JSON.stringify(list[i]) === snap) {
           list[i] = { ...body.record, id: list[i].id };
           pushed.apps[a.ref] = JSON.stringify(list[i]);
+          drawn = ""; // not on the page until the next refresh draws it
         } else pushed.apps[a.ref] = snap;
       }));
     }
@@ -101,6 +142,7 @@ export function createSync(ctx) {
     if (ws !== pushed.workspace) {
       jobs.push(call("saveWorkspace", { data: JSON.parse(ws) }).then((body) => {
         pushed.workspace = ws;
+        drawn = ""; // post statuses below reach the page on the next refresh
         // The server may have auto-posted since: take its post statuses.
         const serverPosts = new Map((body.workspace?.jobs?.posts || []).map((p) => [p.id, p]));
         for (const p of getState().jobs?.posts || []) {
@@ -144,6 +186,7 @@ export function createSync(ctx) {
     clearInterval(start.timer);
     delete getState().applicants; // demo records come back on the next load
     pushed = { apps: {}, workspace: "" };
+    drawn = "";
     ctx.persist();
   }
 

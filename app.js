@@ -8,6 +8,7 @@ import {
   nextMonthlyDue,
 } from "./core.js";
 import { rankClients, daysSince } from "./clients-core.js";
+import { displayDate, money, shortDate, todayInBangkok } from "./format.js";
 import { createRecruiting } from "./recruiting-view.js";
 import { createJobs } from "./jobs-view.js";
 import { createSync } from "./sync.js";
@@ -290,13 +291,6 @@ let clientRank = "worth"; // worth | newest
 let calendarDate = todayInBangkok();
 let calendarMonth = calendarDate.slice(0, 7);
 const $ = (s) => document.querySelector(s),
-  money = (v) =>
-    new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
-      maximumFractionDigits: 2,
-    }).format(v),
   pill = (s, kind = "") => `<span class="pill ${kind}">${e(s)}</span>`,
   stagePill = (s) =>
     pill(s, s === "Paying" ? "green" : s === "Signed" ? "amber" : ""),
@@ -364,8 +358,6 @@ function clientFace(c, cls = "") {
     ? `<span class="race-face ${cls}"><img src="${c.photo}" alt="" loading="lazy"></span>`
     : `<span class="race-face ${cls}">${initials(c.name)}</span>`;
 }
-const shortDate = (d) =>
-  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: d.slice(0, 4) === todayInBangkok().slice(0, 4) ? undefined : "numeric", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"));
 function ago(days) {
   if (days === null) return "Not set";
   if (days <= 0) return "Today";
@@ -541,14 +533,6 @@ const calendarDay = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   timeZone: "UTC",
 });
-function todayInBangkok() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Bangkok",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
 function monthDate(year, month, day = 1) {
   return new Date(Date.UTC(year, month - 1, day));
 }
@@ -710,13 +694,6 @@ const expenseLabel = (id) =>
 const isExpenseCategory = (id) => expenseCategories.some(([key]) => key === id);
 const centsTotal = (entries) =>
   entries.reduce((sum, entry) => sum + entry.amountCents, 0);
-const displayDate = (date) =>
-  new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(date + "T00:00:00Z"));
 
 let scheduleTab = "due"; // due | spend | review | email
 // Bills found in the RTS Gmail (apps-script/billing.js), loaded on demand.
@@ -1411,6 +1388,7 @@ sync = createSync({
   e,
   $,
   serializeJobs: () => jobs.serialize(),
+  today: todayInBangkok,
   persist: () => save(),
   canPull: () => account.canSee("recruiting"),
   onSignedOut: (msg) => account.signedOut(msg),

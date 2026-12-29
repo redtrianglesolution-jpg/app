@@ -1624,6 +1624,12 @@ button.avatar:hover { background: var(--red); color: #fff; }
 .log-tax { grid-column: 1 / -1; font-size: 12.5px; }
 .exp-list { border-top: 1px solid var(--line); }
 .exp-row { padding: 0 22px; gap: 10px; }
+/* The list can hold thousands of payments: rows off screen skip layout and
+   paint until they are scrolled near (57px = a row without its border, so the
+   scroll length doesn't change). A focused row is drawn in full, or its focus
+   ring would be clipped. */
+.exp-row { content-visibility: auto; contain-intrinsic-size: auto 57px; }
+.exp-row:focus-within { content-visibility: visible; }
 .exp-main {
   flex: 1; min-width: 0; display: grid; gap: 3px; padding: 12px 0; text-align: left;
   background: none; border: 0; color: inherit; font: inherit; cursor: pointer;
